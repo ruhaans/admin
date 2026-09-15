@@ -132,14 +132,20 @@
         <div id="sms-container">
             <div class="loading">
                 <span class="spinner"></span>
-                Loading messages...
+                Loading recent messages...
             </div>
         </div>
     </div>
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { 
+            getDatabase, 
+            ref, 
+            query, 
+            limitToLast, 
+            onValue 
+        } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         const container = document.getElementById('sms-container');
         const counter = document.getElementById('counter');
@@ -149,6 +155,9 @@
         });
         const db = getDatabase(app);
         const smsRef = ref(db, 'common/smsData');
+
+        // Query only the latest 50 records based on Push IDs
+        const recentSmsQuery = query(smsRef, limitToLast(50));
 
         function createSmsCard(sms) {
             const sender = sms.sender || "Unknown";
@@ -161,32 +170,49 @@
             card.className = 'sms-card';
             card.innerHTML = `
                 <div class="meta">
-                    <span>📨 ${sender}</span>
-                    <span class="time">🕐 ${time}</span>
+                    <span>📨 ${escapeHtml(sender)}</span>
+                    <span class="time">🕐 ${escapeHtml(time)}</span>
                 </div>
-                <p class="msg">${message}</p>
-                ${info ? `<div class="info">⚙️ ${info}</div>` : ''}
-                ${deviceId ? `<div class="info">📱 Device: <span class="device-id">${deviceId}</span></div>` : ''}
+                <p class="msg">${escapeHtml(message)}</p>
+                ${info ? `<div class="info">⚙️ ${escapeHtml(info)}</div>` : ''}
+                ${deviceId ? `<div class="info">📱 Device: <span class="device-id">${escapeHtml(deviceId)}</span></div>` : ''}
             `;
             return card;
         }
 
-        onValue(smsRef, (snapshot) => {
-            const data = snapshot.val();
-            
-            if (!data) {
+        // Helper to prevent XSS injection from SMS strings
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        onValue(recentSmsQuery, (snapshot) => {
+            if (!snapshot.exists()) {
                 container.innerHTML = '<div class="error">📭 No messages found</div>';
                 counter.textContent = '0 messages';
+                counter.classList.remove('live');
                 return;
             }
 
-            const messages = Object.values(data).sort((a, b) => {
-                if (a.time > b.time) return -1;
-                if (a.time < b.time) return 1;
-                return 0;
+            const messages = [];
+
+            // Firebase push IDs arrive in chronological order (oldest to newest)
+            snapshot.forEach((childSnapshot) => {
+                messages.push({
+                    id: childSnapshot.key,
+                    ...childSnapshot.val()
+                });
             });
 
-            counter.textContent = `${messages.length} messages`;
+            // Invert to show the newest messages on top
+            messages.reverse();
+
+            counter.textContent = `${messages.length} recent messages`;
+            counter.classList.add('live');
             container.innerHTML = '';
             
             const fragment = document.createDocumentFragment();
@@ -196,9 +222,10 @@
             container.appendChild(fragment);
 
         }, (error) => {
-            console.error('Error:', error);
+            console.error('Firebase Error:', error);
             container.innerHTML = `<div class="error">❌ ${error.message}</div>`;
             counter.textContent = 'Error';
+            counter.classList.remove('live');
         });
     </script>
 </body>
